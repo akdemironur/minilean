@@ -6,6 +6,17 @@ structure FVarId where
   id : Nat
   deriving Repr, BEq, DecidableEq, Hashable
 
+structure FVarGen where
+  next : Nat := 0
+  deriving Repr, Inhabited, BEq
+
+namespace FVarGen
+  def fresh (g : FVarGen) : FVarId × FVarGen :=
+    let id := g.next
+    let newGen := { next := id + 1 }
+    ({ id := id }, newGen)
+end FVarGen
+
 inductive Expr where
   | bvar (idx : Nat)
   | fvar (id : FVarId)
@@ -99,16 +110,69 @@ namespace Expr
     isLocallyClosed e && !hasFVars e
 
   -- forall x,y if x not equal y then fvar x not equal fvar y
-theorem fvar_neq_of_ne {x y : FVarId} (h : x ≠ y) :
-    (fvar x).alphaEq (fvar y) = false := by
-  cases x with
-  | mk n1 =>
-    cases y with
-    | mk n2 =>
-      change Nat.beq n1 n2 = false
-      apply Bool.of_not_eq_true
-      intro heq
-      exact h (congrArg FVarId.mk (Nat.eq_of_beq_eq_true heq))
+  theorem fvar_neq_of_ne {x y : FVarId} (h : x ≠ y) :
+      (fvar x).alphaEq (fvar y) = false := by
+    cases x with
+    | mk n1 =>
+      cases y with
+      | mk n2 =>
+        change Nat.beq n1 n2 = false
+        apply Bool.of_not_eq_true
+        intro heq
+        exact h (congrArg FVarId.mk (Nat.eq_of_beq_eq_true heq))
+
+  private def liftLooseBVars (e : Expr) (cutoff amount : Nat) : Expr :=
+    match e with
+    | .bvar i => if i < cutoff then e else .bvar (i + amount)
+    | .fvar _ | .sort _ => e
+    | .app fn arg => .app (liftLooseBVars fn cutoff amount) (liftLooseBVars arg cutoff amount)
+    | .lam name dom b => .lam name (liftLooseBVars dom cutoff amount) (liftLooseBVars b (cutoff + 1) amount)
+    | .pi name dom b => .pi name (liftLooseBVars dom cutoff amount) (liftLooseBVars b (cutoff + 1) amount)
+
+  def instantiate1 (body val : Expr) : Expr :=
+    let valAtDepth : Nat → Expr :=
+      if val.isLocallyClosed then
+        fun _ => val
+      else
+        fun depth => liftLooseBVars val 0 depth
+    let rec go (e : Expr) (depth : Nat) : Expr :=
+      match e with
+      | .bvar i =>
+        match compare i depth with
+        | .lt => e
+        | .eq => valAtDepth depth
+        | .gt => .bvar (i - 1)
+      | .fvar _ | .sort _ => e
+      | .app fn arg => .app (go fn depth) (go arg depth)
+      | .lam name dom b => .lam name (go dom depth) (go b (depth + 1))
+      | .pi name dom b => .pi name (go dom depth) (go b (depth + 1))
+    go body 0
+
+  def abstract1 (e : Expr) (target : FVarId) : Expr :=
+    let rec go (e : Expr) (depth : Nat) : Expr :=
+      match e with
+      | .sort _ => e
+      | .bvar i => if i < depth then e else .bvar (i + 1)
+      | .fvar id => if id == target then .bvar depth else e
+      | .app fn arg => .app (go fn depth) (go arg depth)
+      | .lam name dom b => .lam name (go dom depth) (go b (depth + 1))
+      | .pi name dom b => .pi name (go dom depth) (go b (depth + 1))
+    go e 0
+
+  def substFVar (e : Expr) (target : FVarId) (val : Expr) : Expr :=
+    let valAtDepth : Nat → Expr :=
+      if val.isLocallyClosed then
+        fun _ => val
+      else
+        fun depth => liftLooseBVars val 0 depth
+    let rec go (e : Expr) (depth : Nat) : Expr :=
+      match e with
+      | .fvar id => if id == target then valAtDepth depth else e
+      | .sort _ | .bvar _ => e
+      | .app fn arg => .app (go fn depth) (go arg depth)
+      | .lam name dom b => .lam name (go dom depth) (go b (depth + 1))
+      | .pi name dom b => .pi name (go dom depth) (go b (depth + 1))
+    go e 0
 
 end Expr
 
