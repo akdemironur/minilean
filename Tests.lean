@@ -87,6 +87,57 @@ private def openPi : Expr :=
   let captured := Expr.lam "y" (.fvar ⟨1⟩) (.bvar 0)
   Expr.alphaEq instantiated expected && !Expr.alphaEq instantiated captured
 
+-- Capture avoidance / liftLooseBVars with non-locally-closed lam and pi values (direct expected AST)
+#guard
+  let valLam := Expr.lam "w" (.bvar 0) (.bvar 0)
+  let body := Expr.lam "y" (.fvar ⟨1⟩) (.bvar 1)
+  let res := body.instantiate1 valLam
+  let expected := Expr.lam "y" (.fvar ⟨1⟩) (.lam "w" (.bvar 1) (.bvar 0))
+  let wrongBodyShifted := Expr.lam "y" (.fvar ⟨1⟩) (.lam "w" (.bvar 1) (.bvar 1))
+  let wrongDomUnshifted := Expr.lam "y" (.fvar ⟨1⟩) (.lam "w" (.bvar 0) (.bvar 0))
+  !valLam.isLocallyClosed &&
+  Expr.alphaEq res expected &&
+  !Expr.alphaEq res wrongBodyShifted &&
+  !Expr.alphaEq res wrongDomUnshifted
+
+#guard
+  let valPi := Expr.pi "w" (.bvar 0) (.bvar 0)
+  let body := Expr.lam "y" (.fvar ⟨1⟩) (.bvar 1)
+  let res := body.instantiate1 valPi
+  let expected := Expr.lam "y" (.fvar ⟨1⟩) (.pi "w" (.bvar 1) (.bvar 0))
+  let wrongBodyShifted := Expr.lam "y" (.fvar ⟨1⟩) (.pi "w" (.bvar 1) (.bvar 1))
+  let wrongDomUnshifted := Expr.lam "y" (.fvar ⟨1⟩) (.pi "w" (.bvar 0) (.bvar 0))
+  !valPi.isLocallyClosed &&
+  Expr.alphaEq res expected &&
+  !Expr.alphaEq res wrongBodyShifted &&
+  !Expr.alphaEq res wrongDomUnshifted
+
+#guard
+  let valLam :=
+    Expr.lam "w" (.bvar 0)
+      (.app (.bvar 1) (.app (.bvar 0) (.app (.fvar ⟨5⟩) (.bvar 1))))
+  let body := Expr.lam "x" (.fvar ⟨1⟩) (.lam "y" (.fvar ⟨2⟩) (.bvar 2))
+  let res := body.instantiate1 valLam
+  let expected :=
+    Expr.lam "x" (.fvar ⟨1⟩)
+      (.lam "y" (.fvar ⟨2⟩)
+        (.lam "w" (.bvar 2)
+          (.app (.bvar 3) (.app (.bvar 0) (.app (.fvar ⟨5⟩) (.bvar 3))))))
+  Expr.alphaEq res expected
+
+#guard
+  let valPi :=
+    Expr.pi "w" (.bvar 0)
+      (.app (.bvar 1) (.app (.bvar 0) (.app (.sort 0) (.bvar 1))))
+  let body := Expr.pi "x" (.fvar ⟨1⟩) (.pi "y" (.fvar ⟨2⟩) (.bvar 2))
+  let res := body.instantiate1 valPi
+  let expected :=
+    Expr.pi "x" (.fvar ⟨1⟩)
+      (.pi "y" (.fvar ⟨2⟩)
+        (.pi "w" (.bvar 2)
+          (.app (.bvar 3) (.app (.bvar 0) (.app (.sort 0) (.bvar 3))))))
+  Expr.alphaEq res expected
+
 -- Internal binder preservation
 #guard
   let val := Expr.lam "z" (.sort 0) (.bvar 0)
@@ -171,6 +222,31 @@ private def openPi : Expr :=
   let expected := Expr.lam "y" (.sort 0) (.app (.bvar 1) (.bvar 0))
   Expr.alphaEq res expected && !res.hasFVar ⟨99⟩
 
+-- Direct abstract1 expected AST (loose bvar shifting at i >= depth vs bound i < depth)
+#guard
+  let eLam :=
+    Expr.lam "x" (.app (.fvar ⟨1⟩) (.bvar 0))
+      (.app (.app (.fvar ⟨1⟩) (.bvar 0))
+        (.app (.bvar 1) (.app (.fvar ⟨2⟩) (.bvar 2))))
+  let res := eLam.abstract1 ⟨1⟩
+  let expected :=
+    Expr.lam "x" (.app (.bvar 0) (.bvar 1))
+      (.app (.app (.bvar 1) (.bvar 0))
+        (.app (.bvar 2) (.app (.fvar ⟨2⟩) (.bvar 3))))
+  Expr.alphaEq res expected && !res.hasFVar ⟨1⟩ && res.hasFVar ⟨2⟩
+
+#guard
+  let ePi :=
+    Expr.pi "x" (.app (.fvar ⟨1⟩) (.bvar 0))
+      (.app (.app (.fvar ⟨1⟩) (.bvar 0))
+        (.app (.bvar 1) (.app (.sort 1) (.bvar 2))))
+  let res := ePi.abstract1 ⟨1⟩
+  let expected :=
+    Expr.pi "x" (.app (.bvar 0) (.bvar 1))
+      (.app (.app (.bvar 1) (.bvar 0))
+        (.app (.bvar 2) (.app (.sort 1) (.bvar 3))))
+  Expr.alphaEq res expected && !res.hasFVar ⟨1⟩
+
 -- Round-trip law 1: abstract1 (instantiate1 body (fvar x)) x == body (when x is fresh)
 #guard
   let polyIdBody := Expr.lam "x" (.bvar 0) (.bvar 0)
@@ -196,6 +272,12 @@ private def openPi : Expr :=
         (.pi "z" (.bvar 2) (.app (.bvar 2) (.bvar 0))))
   let rt := (depPiBody.instantiate1 (.fvar ⟨10⟩)).abstract1 ⟨10⟩
   Expr.alphaEq rt depPiBody
+
+#guard
+  let multiLooseBody :=
+    Expr.lam "x" (.bvar 1) (.app (.bvar 0) (.app (.bvar 1) (.bvar 2)))
+  let rt := (multiLooseBody.instantiate1 (.fvar ⟨10⟩)).abstract1 ⟨10⟩
+  Expr.alphaEq rt multiLooseBody
 
 #guard
   let nonFreshBody := Expr.app (.fvar ⟨10⟩) (.bvar 0)
@@ -224,6 +306,17 @@ private def openPi : Expr :=
       (.pi "b" (.app (.fvar ⟨10⟩) (.bvar 0))
         (.lam "c" (.fvar ⟨11⟩) (.app (.bvar 2) (.fvar ⟨10⟩))))
   Expr.alphaEq ((nested.abstract1 ⟨10⟩).instantiate1 (.fvar ⟨10⟩)) nested
+
+#guard
+  let looseLam :=
+    Expr.lam "x" (.app (.fvar ⟨10⟩) (.bvar 0))
+      (.app (.bvar 0) (.app (.fvar ⟨10⟩) (.app (.bvar 1) (.bvar 2))))
+  let loosePi :=
+    Expr.pi "x" (.app (.fvar ⟨10⟩) (.bvar 0))
+      (.app (.bvar 0) (.app (.fvar ⟨10⟩) (.app (.bvar 1) (.bvar 2))))
+  !looseLam.isLocallyClosed && !loosePi.isLocallyClosed &&
+  Expr.alphaEq ((looseLam.abstract1 ⟨10⟩).instantiate1 (.fvar ⟨10⟩)) looseLam &&
+  Expr.alphaEq ((loosePi.abstract1 ⟨10⟩).instantiate1 (.fvar ⟨10⟩)) loosePi
 
 -- substFVar t id val == instantiate1 (abstract1 t id) val
 #guard
@@ -257,6 +350,33 @@ private def openPi : Expr :=
   Expr.alphaEq (tMixed.substFVar ⟨1⟩ v) ((tMixed.abstract1 ⟨1⟩).instantiate1 v) &&
   Expr.alphaEq (tMixed.substFVar ⟨99⟩ v) ((tMixed.abstract1 ⟨99⟩).instantiate1 v) &&
   Expr.alphaEq (tMixed.substFVar ⟨99⟩ v) tMixed
+
+-- Direct substFVar expected AST with non-locally-closed lam/pi values and loose bvars in target
+#guard
+  let t :=
+    Expr.lam "x" (.app (.fvar ⟨1⟩) (.bvar 0))
+      (.pi "y" (.fvar ⟨1⟩) (.app (.fvar ⟨1⟩) (.app (.bvar 0) (.bvar 2))))
+  let valLam := Expr.lam "w" (.bvar 0) (.app (.bvar 1) (.bvar 0))
+  let res := t.substFVar ⟨1⟩ valLam
+  let expected :=
+    Expr.lam "x" (.app (.lam "w" (.bvar 0) (.app (.bvar 1) (.bvar 0))) (.bvar 0))
+      (.pi "y" (.lam "w" (.bvar 1) (.app (.bvar 2) (.bvar 0)))
+        (.app (.lam "w" (.bvar 2) (.app (.bvar 3) (.bvar 0))) (.app (.bvar 0) (.bvar 2))))
+  Expr.alphaEq res expected &&
+  Expr.alphaEq res ((t.abstract1 ⟨1⟩).instantiate1 valLam)
+
+#guard
+  let t :=
+    Expr.lam "x" (.fvar ⟨1⟩)
+      (.pi "y" (.fvar ⟨1⟩) (.fvar ⟨1⟩))
+  let valPi := Expr.pi "w" (.bvar 0) (.app (.bvar 1) (.bvar 0))
+  let res := t.substFVar ⟨1⟩ valPi
+  let expected :=
+    Expr.lam "x" (.pi "w" (.bvar 0) (.app (.bvar 1) (.bvar 0)))
+      (.pi "y" (.pi "w" (.bvar 1) (.app (.bvar 2) (.bvar 0)))
+        (.pi "w" (.bvar 2) (.app (.bvar 3) (.bvar 0))))
+  Expr.alphaEq res expected &&
+  Expr.alphaEq res ((t.abstract1 ⟨1⟩).instantiate1 valPi)
 
 -- FVarGen monotonicity
 #guard
